@@ -1,6 +1,13 @@
-from fastapi import FastAPI, Request
-from preprocess import preprocess_comment
-from comment import get_comments_comprehensive  # Import fungsi dari comment.py
+from fastapi import FastAPI, Request, Header
+from pydantic import BaseModel
+from typing import List, Optional
+from services.preprocess import preprocess_comment
+from services.comment import get_comments_comprehensive  # Import fungsi dari comment.py
+from services.moderation import delete_single_comment, delete_multiple_comments
+
+# Pydantic model untuk request body
+class ModerationRequest(BaseModel):
+    comment_ids: List[str]
 
 app = FastAPI()
 
@@ -51,4 +58,114 @@ async def get_comment(id: str):
             "message": f"Error mengambil komentar: {str(e)}",
             "video_id": id,
             "data": []
+        }
+
+@app.post("/comments/delete")
+async def delete_comments(
+    request: ModerationRequest, 
+    authorization: Optional[str] = Header(None)
+):
+    """
+    Endpoint untuk me-delete komentar YouTube (single atau multiple)
+    
+    Headers:
+    Authorization: Bearer your_oauth2_access_token
+    
+    Body JSON:
+    {
+        "comment_ids": ["comment_id_1", "comment_id_2", "comment_id_3", ...]
+    }
+    
+    Bisa mengirim 1 comment ID atau banyak comment IDs sekaligus.
+    Menggunakan OAuth 2.0 Bearer token di header untuk authorization.
+    
+    Returns:
+    - JSON dengan hasil delete untuk semua comments
+    """
+    try:
+        if not request.comment_ids:
+            return {
+                "status": "error",
+                "message": "comment_ids list tidak boleh kosong"
+            }
+        
+        # Extract access token dari Authorization header
+        if not authorization:
+            return {
+                "status": "error",
+                "message": "Authorization header diperlukan. Format: 'Bearer your_access_token'"
+            }
+        
+        if not authorization.startswith("Bearer "):
+            return {
+                "status": "error",
+                "message": "Authorization header harus dalam format 'Bearer your_access_token'"
+            }
+        
+        access_token = authorization.replace("Bearer ", "", 1).strip()
+        
+        if not access_token:
+            return {
+                "status": "error",
+                "message": "Access token tidak ditemukan dalam Authorization header"
+            }
+        
+        if len(request.comment_ids) > 500:
+            return {
+                "status": "error", 
+                "message": "Maksimal 500 comments per request untuk menghindari timeout"
+            }
+        
+        # Jika hanya 1 comment, proses langsung
+        if len(request.comment_ids) == 1:
+            comment_id = request.comment_ids[0]
+            result = delete_single_comment(comment_id, access_token)
+            
+            # Format response untuk konsistensi
+            if result.get("status") == "success":
+                return {
+                    "status": "completed",
+                    "message": "1 comment berhasil di-delete",
+                    "summary": {
+                        "total_processed": 1,
+                        "successful": 1,
+                        "failed": 0,
+                        "success_rate": 100.0
+                    },
+                    "results": {
+                        "success": [{"comment_id": comment_id, "message": result.get("message")}],
+                        "failed": []
+                    }
+                }
+            else:
+                return {
+                    "status": "completed",
+                    "message": "1 comment gagal di-delete",
+                    "summary": {
+                        "total_processed": 1,
+                        "successful": 0,
+                        "failed": 1,
+                        "success_rate": 0.0
+                    },
+                    "results": {
+                        "success": [],
+                        "failed": [{"comment_id": comment_id, "error": result.get("message")}]
+                    }
+                }
+        
+        # Jika multiple comments, gunakan batch processing
+        else:
+            print(f"🔄 Processing {len(request.comment_ids)} comments...")
+            result = delete_multiple_comments(
+                comment_ids=request.comment_ids,
+                access_token=access_token,
+                batch_size=10,
+                delay=1.0
+            )
+            return result
+        
+    except Exception as e:
+        return {
+            "status": "error",
+            "message": f"Error processing delete request: {str(e)}"
         }
