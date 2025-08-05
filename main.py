@@ -4,6 +4,7 @@ from typing import List, Optional
 from services.preprocess import preprocess_comment
 from services.comment import get_comments_comprehensive  # Import fungsi dari comment.py
 from services.moderation import delete_single_comment, delete_multiple_comments, ban_single_comment_author, ban_multiple_comment_authors
+from fastapi.responses import JSONResponse
 
 # Pydantic models untuk request body dengan contoh dan validasi
 class PredictRequest(BaseModel):
@@ -212,6 +213,14 @@ app = FastAPI(
         "url": "https://opensource.org/licenses/MIT"
     },
 )
+
+@app.get("/health", tags=["✅ Health Check"])
+async def health_check():
+    """
+    Endpoint untuk health check yang dibutuhkan oleh Vertex AI.
+    Mengembalikan status 200 OK jika server berjalan.
+    """
+    return JSONResponse(content={"status": "ok"})
 
 @app.post(
     "/predict",

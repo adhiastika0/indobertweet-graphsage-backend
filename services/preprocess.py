@@ -23,7 +23,7 @@ from torch.nn import Linear
 from torch_geometric.loader import NeighborLoader
 from sklearn.metrics import classification_report, confusion_matrix
 
-def preprocess_comment(data: list) -> np.ndarray:
+def preprocess_comment(instances: list) -> np.ndarray:
     import torch
 
     # Cek apakah CUDA tersedia
@@ -43,7 +43,7 @@ def preprocess_comment(data: list) -> np.ndarray:
         for i in range(torch.cuda.device_count()):
             print(f"GPU {i}: {torch.cuda.get_device_name(i)}")
     # Ubah list of dict menjadi DataFrame
-    new_df = pd.DataFrame(data)
+    new_df = pd.DataFrame(instances)
 
     # --- Fungsi mendeteksi apakah karakter termasuk emoji ---
     def is_emoji(c):
@@ -115,7 +115,7 @@ def preprocess_comment(data: list) -> np.ndarray:
     new_df['cleaned_comment'] = new_df['comment'].apply(preprocess_comment)
 
     tokenizer = AutoTokenizer.from_pretrained("indolem/indobertweet-base-uncased")
-    model = AutoModel.from_pretrained("./model-bert") 
+    model = AutoModel.from_pretrained("model-bert") 
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     model.to(device)
