@@ -3,7 +3,7 @@ from pydantic import BaseModel, Field
 from typing import List, Optional
 from services.preprocess import preprocess_comment
 from services.comment import get_comments_comprehensive  # Import fungsi dari comment.py
-from services.moderation import delete_single_comment, delete_multiple_comments, ban_single_comment_author, ban_multiple_comment_authors
+from services.moderation import delete_single_comment, delete_multiple_comments, ban_single_comment_author, ban_multiple_comment_authors, check_user_role
 from fastapi.responses import JSONResponse
 
 # Pydantic models untuk request body dengan contoh dan validasi
@@ -172,6 +172,22 @@ class ModerationRequest(BaseModel):
         min_items=1,
         max_items=500
     )
+
+
+
+class UserRoleResponse(BaseModel):
+    status: str = Field(..., description="Status response", example="success")
+    message: str = Field(..., description="Pesan hasil pengecekan", example="User adalah owner video")
+    role: str = Field(..., description="Role user: owner, moderator, atau viewer", example="owner")
+    details: dict = Field(..., description="Detail hasil pengecekan", example={
+        "ownership_check": {
+            "status": "success",
+            "is_owner": True,
+            "user_channel_id": "UCabc123",
+            "video_channel_id": "UCabc123"
+        },
+        "moderation_test": None
+    })
 
 app = FastAPI(
     title="🛡️ Antijudol API - YouTube Comment Moderation",
@@ -873,3 +889,89 @@ async def ban_users(
             "status": "error",
             "message": f"Error processing ban request: {str(e)}"
         }
+
+@app.post(
+    "/check-user-role",
+    response_model=UserRoleResponse,
+    summary="🔍 Check User Role",
+    description="""
+    **Mengecek role user dengan metode yang lebih aman dan reliable**
+    
+    ### 🔍 **Cara Kerja Improved:**
+    1. **Ownership Check** - Cek apakah user adalah owner video dengan `channels.list mine=true`
+    2. **Create Test Comment** - Jika bukan owner, buat komentar test di video tersebut
+    3. **Moderation Test** - Test kemampuan moderasi dengan `setModerationStatus heldForReview`
+    4. **Role Detection & Cleanup:**
+       - **✅ Berhasil moderasi** → User = Moderator → Delete test comment
+       - **❌ Gagal moderasi** → User = Viewer → Delete test comment sendiri
+    
+    ### 👥 **Role Types:**
+    - **🏆 Owner** - Pemilik channel video
+    - **🛡️ Moderator** - Dapat moderasi comment tapi bukan owner
+    - **👁️ Viewer** - Penonton biasa tanpa permission moderasi
+    
+    ### 📝 **Parameters:**
+    - **video_id** (query) - ID video YouTube untuk mengecek role
+    - **Authorization** (header) - Bearer token untuk YouTube API
+    
+    ### ✨ **Keunggulan:**
+    - **Tidak mengganggu komentar user lain** - Menggunakan komentar test sendiri
+    - **Auto cleanup** - Komentar test otomatis dihapus/direject setelah test
+    - **Lebih reliable** - Tidak ada race condition karena menggunakan komentar baru
+    - **Safer approach** - Tidak mengubah status komentar orang lain
+    
+    ### ⚠️ **Catatan Penting:**
+    - Memerlukan permission untuk membuat dan menghapus komentar
+    - Test comment akan otomatis dibersihkan setelah pengecekan
+    - Komentar test menggunakan prefix "[TEMP]" untuk identifikasi
+    
+    ### 🔑 **Required Scopes:**
+    - `https://www.googleapis.com/auth/youtube`
+    - `https://www.googleapis.com/auth/youtube.force-ssl`
+    
+    ### 💡 **Contoh Penggunaan:**
+    ```
+    POST /check-user-role?video_id=dQw4w9WgXcQ
+    Authorization: Bearer ya29.a0ARrdaM_your_token
+    ```
+    """,
+    tags=["🛡️ User Role Check"]
+)
+async def check_user_role_endpoint(
+    video_id: str = Query(..., description="ID video YouTube untuk mengecek role", example="dQw4w9WgXcQ"),
+    authorization: str = Header(None, description="Bearer token untuk YouTube API")
+):
+    """
+    Endpoint untuk mengecek role user dengan metode yang lebih aman (V2)
+    """
+    try:
+        # Extract Bearer token
+        if not authorization or not authorization.startswith("Bearer "):
+            return JSONResponse(
+                status_code=401,
+                content={
+                    "status": "error",
+                    "message": "Authorization header dengan Bearer token diperlukan",
+                    "role": "unknown"
+                }
+            )
+        
+        access_token = authorization.replace("Bearer ", "")
+        
+        # Check user role dengan metode V2
+        result = check_user_role(
+            video_id=video_id,
+            access_token=access_token
+        )
+        
+        return result
+        
+    except Exception as e:
+        return JSONResponse(
+            status_code=500,
+            content={
+                "status": "error",
+                "message": f"Error checking user role: {str(e)}",
+                "role": "unknown"
+            }
+        )
