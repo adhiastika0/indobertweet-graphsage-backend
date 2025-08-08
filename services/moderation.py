@@ -781,17 +781,20 @@ def check_user_role(video_id: str, access_token: str) -> dict:
         return {
             "status": "error",
             "message": "Access token tidak ditemukan",
-            "role": "unknown"
+            "role": "unknown",
+            "user_channel_id": None
         }
     
     # Step 1: Cek apakah user adalah owner video
     ownership_result = check_channel_ownership(video_id, access_token)
+    user_channel_id = ownership_result.get("user_channel_id") if isinstance(ownership_result, dict) else None
     
     if ownership_result.get("status") == "success" and ownership_result.get("is_owner"):
         return {
             "status": "success",
             "message": "User adalah owner video",
             "role": "owner",
+            "user_channel_id": user_channel_id,
             "details": {
                 "ownership_check": ownership_result,
                 "test_comment": None,
@@ -808,6 +811,7 @@ def check_user_role(video_id: str, access_token: str) -> dict:
             "status": "error",
             "message": f"Gagal membuat komentar test: {test_comment_result.get('message')}",
             "role": "unknown",
+            "user_channel_id": user_channel_id,
             "details": {
                 "ownership_check": ownership_result,
                 "test_comment": test_comment_result,
@@ -833,6 +837,7 @@ def check_user_role(video_id: str, access_token: str) -> dict:
             "status": "success",
             "message": "User adalah moderator",
             "role": "moderator",
+            "user_channel_id": user_channel_id,
             "details": {
                 "ownership_check": ownership_result,
                 "test_comment": test_comment_result,
@@ -849,6 +854,7 @@ def check_user_role(video_id: str, access_token: str) -> dict:
             "status": "success",
             "message": "User adalah viewer biasa",
             "role": "viewer",
+            "user_channel_id": user_channel_id,
             "details": {
                 "ownership_check": ownership_result,
                 "test_comment": test_comment_result,

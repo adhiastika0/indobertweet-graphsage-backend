@@ -12,9 +12,10 @@ torch==2.7.0
 tqdm==4.67.1
 transformers==4.54.1
 uvicorn==0.35.0
+supabase==2.6.0
 
 -f https://data.pyg.org/whl/torch-2.7.0+cu126.html
 torch-scatter
 torch-sparse
-torch_geometri
+torch_geometric
 

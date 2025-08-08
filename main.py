@@ -4,6 +4,7 @@ from typing import List, Optional
 from services.preprocess import preprocess_comment
 from services.comment import get_comments_comprehensive  # Import fungsi dari comment.py
 from services.moderation import delete_single_comment, delete_multiple_comments, ban_single_comment_author, ban_multiple_comment_authors, check_user_role
+from services.report import report_comment as report_comment_workflow
 from fastapi.responses import JSONResponse
 
 # Pydantic models untuk request body dengan contoh dan validasi
@@ -179,6 +180,7 @@ class UserRoleResponse(BaseModel):
     status: str = Field(..., description="Status response", example="success")
     message: str = Field(..., description="Pesan hasil pengecekan", example="User adalah owner video")
     role: str = Field(..., description="Role user: owner, moderator, atau viewer", example="owner")
+    reporter_channel_id: Optional[str] = Field(None, description="Channel ID user (dari token OAuth)", example="UCabc123")
     details: dict = Field(..., description="Detail hasil pengecekan", example={
         "ownership_check": {
             "status": "success",
@@ -551,7 +553,7 @@ async def delete_comments(
     authorization: Optional[str] = Header(
         None,
         description="OAuth 2.0 Bearer token untuk YouTube Data API v3. Format: 'Bearer ya29.a0ARrdaM...'",
-        example="Bearer ya29.a0ARrdaM9vK2XyZ1A2B3C4D5E6F7G8H9I0J1K2L3M4N5O6P7Q8R9S0T1U2V3W4X5Y6Z7A8B9C0D1E2F3G4H5I6J7K8L9M0N1O2P3Q4R5S6T7U8V9W0X1Y2Z3A4B5C6D7E8F9G0H1I2J3K4L5M6N7O8P9Q0R1S2T3U4V5W6X7Y8Z9A0B1C2D3E4F5G6H7I8J9K0L1M2N3O4P5Q6R7S8T9U0V1W2X3Y4Z5A6B7C8D9E0F1G2H3I4J5K6L7M8N9O0P1Q2R3S4T5U6V7W8X9Y0Z1A2B3C4D5E6F7G8H9I0J1K2L3M4N5O6P7Q8R9S0T1U2V3W4X5Y6Z7A8B9C0D1E2F3G4H5I6J7K8L9M0N1O2P3Q4R5S6T7U8V9W0X1Y2Z3A4B5C6D7E8F9G0H1I2J3K4L5M6N7O8P9Q0R1S2T3U4V5W6X7Y8Z9A0B1C2D3E4F5G6H7I8J9K0L1M2N3O4P5Q6R7S8T9U0V1W2X3Y4Z5A6B7C8"
+        example="Bearer ya29.a0ARrdaM9vK2XyZ1A2B3C4D5E6F7G8H9I0J1K2L3M4N5O6P7Q8R9S0T1U2V3W4X5Y6Z7A8B9C0D1E2F3G4H5I6J7K8L9M0N1O2P3Q4R5S6T7U8V9W0X1Y2Z3A4B5C6D7E8F9G0H1I2J3K4L5M6N7O8P9Q0R1S2T3U4V5W6X7Y8Z9A0B1C2D3E4F5G6H7I8J9K0L1M2N3O4P5Q6R7S8T9U0V1W2X3Y4Z5A6B7C8"
     )
 ):
     """
@@ -740,7 +742,7 @@ async def ban_users(
     authorization: Optional[str] = Header(
         None,
         description="OAuth 2.0 Bearer token untuk YouTube Data API v3. Format: 'Bearer ya29.a0ARrdaM...'",
-        example="Bearer ya29.a0ARrdaM9vK2XyZ1A2B3C4D5E6F7G8H9I0J1K2L3M4N5O6P7Q8R9S0T1U2V3W4X5Y6Z7A8B9C0D1E2F3G4H5I6J7K8L9M0N1O2P3Q4R5S6T7U8V9W0X1Y2Z3A4B5C6D7E8F9G0H1I2J3K4L5M6N7O8P9Q0R1S2T3U4V5W6X7Y8Z9A0B1C2D3E4F5G6H7I8J9K0L1M2N3O4P5Q6R7S8T9U0V1W2X3Y4Z5A6B7C8D9E0F1G2H3I4J5K6L7M8N9O0P1Q2R3S4T5U6V7W8X9Y0Z1A2B3C4D5E6F7G8H9I0J1K2L3M4N5O6P7Q8R9S0T1U2V3W4X5Y6Z7A8B9C0D1E2F3G4H5I6J7K8L9M0N1O2P3Q4R5S6T7U8V9W0X1Y2Z3A4B5C6D7E8F9G0H1I2J3K4L5M6N7O8P9Q0R1S2T3U4V5W6X7Y8Z9A0B1C2D3E4F5G6H7I8J9K0L1M2N3O4P5Q6R7S8T9U0V1W2X3Y4Z5A6B7C8"
+        example="Bearer ya29.a0ARrdaM9vK2XyZ1A2B3C4D5E6F7G8H9I0J1K2L3M4N5O6P7Q8R9S0T1U2V3W4X5Y6Z7A8B9C0D1E2F3G4H5I6J7K8L9M0N1O2P3Q4R5S6T7U8V9W0X1Y2Z3A4B5C6D7E8F9G0H1I2J3K4L5M6N7O8P9Q0R1S2T3U4V5W6X7Y8Z9A0B1C2D3E4F5G6H7I8J9K0L1M2N3O4P5Q6R7S8T9U0V1W2X3Y4Z5A6B7C8"
     )
 ):
     """
@@ -975,3 +977,20 @@ async def check_user_role_endpoint(
                 "role": "unknown"
             }
         )
+
+@app.post(
+    "/report-comment",
+    summary="🚩 Report YouTube Comment",
+    description="Report komentar YouTube: mark as spam + increment counter + catat channel pelapor (1x per channel)",
+    tags=["🚩 Reporting"],
+)
+async def report_comment_endpoint(
+    comment_id: str = Query(..., description="ID komentar YouTube yang akan di-report"),
+    reporter_channel_id: str = Query(..., description="Channel ID YouTube pelapor (harus unik per komentar)"),
+    authorization: str = Header(None, description="Bearer token OAuth 2.0 YouTube API")
+):
+    if not authorization or not authorization.startswith("Bearer "):
+        return JSONResponse(status_code=401, content={"status": "error", "message": "Bearer token diperlukan"})
+    access_token = authorization.replace("Bearer ", "")
+    result = report_comment_workflow(comment_id=comment_id, access_token=access_token, reporter_channel_id=reporter_channel_id)
+    return result
