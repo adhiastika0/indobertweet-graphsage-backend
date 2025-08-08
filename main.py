@@ -109,7 +109,8 @@ class CommentResponse(BaseModel):
                 "video_published_at": "2024-12-25T10:00:00Z",
                 "comment_type": "parent",
                 "parent_comment_id": "",
-                "scraping_timestamp": "2025-01-01 10:00:00"
+                "scraping_timestamp": "2025-01-01 10:00:00",
+                "reported_count": 100
             },
             {
                 "comment_id": "Ugy_QLhpN6enV7RN4KN4AaABAg",
@@ -128,7 +129,8 @@ class CommentResponse(BaseModel):
                 "video_published_at": "2024-12-25T10:00:00Z",
                 "comment_type": "parent",
                 "parent_comment_id": "",
-                "scraping_timestamp": "2025-01-01 10:00:00"
+                "scraping_timestamp": "2025-01-01 10:00:00",
+                "reported_count": 0
             }
         ]
     )
@@ -181,7 +183,7 @@ class UserRoleResponse(BaseModel):
     status: str = Field(..., description="Status response", example="success")
     message: str = Field(..., description="Pesan hasil pengecekan", example="User adalah owner video")
     role: str = Field(..., description="Role user: owner, moderator, atau viewer", example="owner")
-    reporter_channel_id: Optional[str] = Field(None, description="Channel ID user (dari token OAuth)", example="UCabc123")
+    user_channel_id: Optional[str] = Field(None, description="Channel ID user (dari token OAuth)", example="UCabc123")
     details: dict = Field(..., description="Detail hasil pengecekan", example={
         "ownership_check": {
             "status": "success",
@@ -189,7 +191,42 @@ class UserRoleResponse(BaseModel):
             "user_channel_id": "UCabc123",
             "video_channel_id": "UCabc123"
         },
-        "moderation_test": None
+        "test_comment": {
+            "status": "success",
+            "comment_id": "UgxTemp123",
+            "comment_text": "[TEMP] Testing moderation capabilities"
+        },
+        "moderation_test": {
+            "status": "success",
+            "comment_id": "UgxTemp123",
+            "moderation_status": "heldForReview"
+        },
+        "cleanup": {
+            "status": "success",
+            "message": "Komentar UgxTemp123 berhasil dihapus"
+        }
+    })
+
+class ReportRequest(BaseModel):
+    comment_id: str = Field(..., description="ID komentar YouTube yang akan di-report", example="UgxKREZmQ3l6a0FBaVF4ODF4eHh4")
+    reporter_channel_id: str = Field(..., description="Channel ID pelapor (harus unik per komentar)", example="UCabc123")
+
+class ReportResponse(BaseModel):
+    status: str = Field(..., description="Status overall report", example="success")
+    comment_id: str = Field(..., description="ID komentar yang di-report", example="UgxKREZmQ3l6a0FBaVF4ODF4eHh4")
+    reporter_channel_id: str = Field(..., description="Channel ID pelapor", example="UCabc123")
+    duplicate: bool = Field(..., description="Apakah channel sudah pernah report komentar ini", example=False)
+    youtube: dict = Field(..., description="Hasil mark as spam di YouTube", example={
+        "status": "success",
+        "message": "Komentar UgxKREZmQ3l6a0FBaVF4ODF4eHh4 berhasil di-mark as spam"
+    })
+    database: dict = Field(..., description="Hasil pencatatan di Supabase", example={
+        "status": "success",
+        "action": "inserted",
+        "comment_id": "UgxKREZmQ3l6a0FBaVF4ODF4eHh4",
+        "reported_count": 1,
+        "reporter_id": ["UCabc123"],
+        "duplicate": False
     })
 
 app = FastAPI(
@@ -200,31 +237,116 @@ app = FastAPI(
     API komprehensif untuk moderasi dan analisis komentar YouTube menggunakan AI/ML dan graph neural networks.
     
     ### 🚀 **Fitur Utama:**
-    - **🤖 AI judol Detection** - Prediksi promosi judol menggunakan BERT + GraphSAGE
-    - **📥 YouTube Scraping** - Ekstraksi komentar dari video YouTube
+    - **🤖 AI Judol Detection** - Prediksi promosi judol menggunakan BERT + GraphSAGE
+    - **📥 YouTube Scraping** - Ekstraksi komentar dari video YouTube dengan enrichment data
     - **🗑️ Comment Moderation** - Delete komentar yang tidak pantas
     - **🚫 User Banning** - Ban author yang melanggar aturan
+    - **🔍 Role Detection** - Deteksi role user (owner/moderator/viewer) dengan metode aman
+    - **🚩 Report System** - Sistem report komentar dengan anti-duplikasi per channel
+    - **📊 Report Analytics** - Tracking jumlah report per komentar via Supabase
+    
+    ### 🆕 **Fitur Terbaru (v2.1.0):**
+    
+    #### 🚩 **Report System**
+    - **Mark as Spam**: Otomatis mark komentar sebagai spam di YouTube via API
+    - **Anti-Duplicate**: Satu channel hanya bisa report satu komentar sekali
+    - **Report Counter**: Tracking jumlah total report per komentar di Supabase
+    - **Report History**: Menyimpan daftar channel yang sudah report per komentar
+    
+    #### 🔍 **Enhanced Role Detection**
+    - **Safe Testing**: Menggunakan test comment sendiri untuk cek moderasi capability
+    - **Auto Cleanup**: Test comment otomatis dihapus setelah pengecekan
+    - **Channel ID Return**: Mengembalikan user_channel_id untuk tracking
+    - **Detailed Response**: Response lengkap dengan detail setiap step pengecekan
+    
+    #### 📊 **Enriched Comment Data**
+    - **Reported Count**: Setiap komentar hasil scraping mengandung jumlah report dari Supabase
+    - **Real-time Sync**: Data report tersinkronisasi real-time dengan database
+    - **Batch Processing**: Efisien untuk ribuan komentar dengan chunking
+    - **Fallback Safety**: Tetap berfungsi meski Supabase tidak dikonfigurasi
     
     ### 🔑 **Authentication:**
     Endpoint moderation memerlukan **OAuth 2.0 Bearer token** di header Authorization.
     
     **Format:** `Authorization: Bearer ya29.a0ARrdaM_your_token`
     
+    **Required Scopes:**
+    - `https://www.googleapis.com/auth/youtube` (untuk comment moderation)
+    - `https://www.googleapis.com/auth/youtube.force-ssl` (untuk enhanced security)
+    
     ### 📊 **Rate Limiting:**
-    - Maksimal 500 comments per request moderation
-    - Batch processing otomatis dengan delay anti-rate-limit
-    - Progress tracking untuk operasi besar
+    - **Prediction**: Unlimited (1000 comments per request max)
+    - **Scraping**: 50 pages per request (~5000 comments)
+    - **Moderation**: 500 comments per request untuk menghindari timeout
+    - **Reporting**: Unlimited dengan intelligent duplicate detection
+    
+    ### 🗃️ **Database Integration:**
+    - **Supabase**: Untuk menyimpan data report dan analytics
+    - **Table Schema**: `reported-comment` dengan fields:
+      - `comment_id` (text, primary key)
+      - `reported_count` (integer)
+      - `reporter_id` (text array)
     
     ### 🛠️ **Tech Stack:**
-    - **FastAPI** - Web framework
-    - **BERT** - Semantic embedding
-    - **GraphSAGE** - Graph neural network
-    - **YouTube Data API v3** - Comment moderation
-    - **PyTorch** - Deep learning
+    - **FastAPI** - Web framework dengan async support
+    - **BERT** (IndoBERTweet) - Semantic embedding untuk bahasa Indonesia
+    - **GraphSAGE** - Graph neural network untuk spam detection
+    - **YouTube Data API v3** - Comment moderation dan data extraction
+    - **Supabase** - Real-time database untuk report system
+    - **PyTorch** - Deep learning dengan CUDA acceleration
     
-    ### 📞 **Support:**
-    - Email: support@antijudol.com
-    - Documentation: `/docs` atau `/redoc`
+    ### � **API Workflow Examples:**
+    
+    #### 📥 **Comment Scraping + Report Data:**
+    ```bash
+    curl "http://localhost:8000/comment?id=dQw4w9WgXcQ"
+    # Response berisi reported_count untuk setiap komentar
+    ```
+    
+    #### 🚩 **Report Comment Workflow:**
+    ```bash
+    # 1. Report pertama
+    curl -X POST "http://localhost:8000/report-comment?comment_id=UgxABC&reporter_channel_id=UCUser1" \\
+         -H "Authorization: Bearer TOKEN"
+    # Result: reported_count = 1, duplicate = false
+    
+    # 2. Report duplikat (channel sama)
+    curl -X POST "http://localhost:8000/report-comment?comment_id=UgxABC&reporter_channel_id=UCUser1" \\
+         -H "Authorization: Bearer TOKEN"
+    # Result: reported_count = 1, duplicate = true (tidak increment)
+    
+    # 3. Report oleh channel berbeda
+    curl -X POST "http://localhost:8000/report-comment?comment_id=UgxABC&reporter_channel_id=UCUser2" \\
+         -H "Authorization: Bearer TOKEN"
+    # Result: reported_count = 2, duplicate = false
+    ```
+    
+    #### 🔍 **User Role Detection:**
+    ```bash
+    curl -X POST "http://localhost:8000/check-user-role?video_id=dQw4w9WgXcQ" \\
+         -H "Authorization: Bearer TOKEN"
+    # Result: role = "owner"|"moderator"|"viewer" + user_channel_id + details
+    ```
+    
+    ### 📈 **Performance & Scalability:**
+    - **GPU Acceleration**: CUDA support untuk AI processing
+    - **Async Processing**: Non-blocking I/O untuk high concurrency
+    - **Batch Operations**: Intelligent batching untuk bulk operations
+    - **Connection Pooling**: Efficient database connections
+    - **Caching**: LRU cache untuk channel info dan model loading
+    
+    ### 🔒 **Security Features:**
+    - **OAuth 2.0**: Secure YouTube API authentication
+    - **Rate Limiting**: Protection terhadap abuse
+    - **Input Validation**: Comprehensive input sanitization
+    - **Error Handling**: Graceful error handling dengan informative messages
+    - **Safe Testing**: Role detection tanpa mengganggu komentar user lain
+    
+    ### �📞 **Support:**
+    - **Email**: support@antijudol.com
+    - **Documentation**: `/docs` atau `/redoc`
+    - **GitHub**: Repository link
+    - **Status Page**: `/health` untuk monitoring
     """,
     version="2.1.0",
     license_info={
@@ -387,34 +509,54 @@ async def predict(request: PredictRequest):
     "/comment",
     summary="📥 Scraping Komentar YouTube",
     description="""
-    Mengextract semua komentar dari video YouTube berdasarkan video ID dengan metadata lengkap.
+    Mengextract semua komentar dari video YouTube berdasarkan video ID dengan metadata lengkap dan enrichment data report.
     
-    **🔧 Fitur Scraping:**
+    ### 🔧 **Fitur Scraping:**
     - **Multi-threading** untuk performa optimal
-    - **Comment + Replies** extraction
+    - **Comment + Replies** extraction lengkap
     - **Metadata lengkap** (author, timestamp, likes, dll)
     - **Rate limiting** untuk menghindari block YouTube
     - **Error handling** yang robust
+    - **🆕 Report Enrichment** - Setiap komentar dilengkapi dengan `reported_count` dari Supabase
     
-    **📊 Data yang Dikumpulkan:**
-    - Comment ID, Author info, Comment text
-    - Like count, Reply count, Timestamp
-    - Author channel info, Account age
-    - Video metadata, Engagement metrics
+    ### 📊 **Data yang Dikumpulkan:**
+    - **Basic Info**: Comment ID, Author info, Comment text
+    - **Engagement**: Like count, Reply count, Timestamp
+    - **Author Data**: Channel info, Account age, Country, Language
+    - **Video Context**: Video metadata, Engagement metrics
+    - **🆕 Report Data**: Jumlah report dari database (reported_count)
     
-    **⚡ Performance:**
+    ### 🆕 **Report Integration:**
+    - **Real-time Sync**: Data report tersinkronisasi dengan Supabase
+    - **Batch Processing**: Efisien untuk ribuan komentar dengan chunking (100 per batch)
+    - **Fallback Safety**: Jika Supabase tidak dikonfigurasi, reported_count = 0
+    - **Error Resilience**: Tetap berfungsi meski ada error saat mengambil report data
+    
+    ### ⚡ **Performance:**
     - Max 50 pages per request (±5000 comments)
-    - 3 worker threads concurrent
-    - Automatic retry mechanism
-    - Memory-efficient processing
+    - 3 worker threads concurrent untuk scraping
+    - Automatic retry mechanism untuk network issues
+    - Memory-efficient processing untuk dataset besar
+    - Chunked report enrichment (100 comment_ids per query)
     
-    **🎯 Use Cases:**
-    - Content analysis & sentiment monitoring
-    - Spam detection & moderation
-    - Engagement analytics
-    - Research & data mining
+    ### 📋 **Response Format:**
+    Setiap komentar dalam response mengandung field tambahan:
+    - `reported_count`: Jumlah total report untuk komentar ini (integer, default: 0)
+    
+    ### 🎯 **Use Cases:**
+    - Content analysis & sentiment monitoring dengan data report
+    - Spam detection & moderation dengan historical report data
+    - Engagement analytics dengan report metrics
+    - Research & data mining dengan report patterns
+    
+    ### 🔄 **Data Flow:**
+    1. **Scrape Comments** - Extract dari YouTube API
+    2. **Collect Comment IDs** - Kumpulkan semua comment_id unik
+    3. **Query Reports** - Batch query ke Supabase untuk reported_count
+    4. **Enrich Data** - Merge report data ke setiap komentar
+    5. **Return Response** - Kirim data lengkap dengan reported_count
     """,
-    response_description="Data komentar lengkap dengan metadata dari video YouTube",
+    response_description="Data komentar lengkap dengan metadata dan report count dari video YouTube",
     response_model=CommentResponse,
     tags=["📥 YouTube Scraping"]
 )
@@ -472,11 +614,38 @@ async def get_comment(
                 "video_published_at": "2024-12-25T10:00:00Z",
                 "comment_type": "parent",
                 "parent_comment_id": "",
-                "scraping_timestamp": "2025-01-01 10:00:00"
+                "scraping_timestamp": "2025-01-01 10:00:00",
+                "reported_count": 2
+            },
+            {
+                "comment_id": "Ugy_QLhpN6enV7RN4KN4AaABAg",
+                "comment": "Mau jalan-jalan tiap minggu? Cuanin dulu di Pu Lau Tujuh Tujuh Tujuh!",
+                "like_count": 1,
+                "username": "Spammer Bot",
+                "channel_id": "UCdef456",
+                "channel_created_at": "2024-12-01T10:00:00Z",
+                "channel_default_language": "id",
+                "channel_country": "ID",
+                "comment_published_at": "2025-01-01T10:05:00Z",
+                "account_age_gap_days": 24,
+                "comment_age_gap_days": 7,
+                "video_title": "Video Tutorial YouTube",
+                "video_id": "dQw4w9WgXcQ",
+                "video_published_at": "2024-12-25T10:00:00Z",
+                "comment_type": "parent",
+                "parent_comment_id": "",
+                "scraping_timestamp": "2025-01-01 10:00:00",
+                "reported_count": 5
             }
         ]
     }
     ```
+    
+    **💡 Perhatikan:**
+    - Field `reported_count` menunjukkan jumlah report untuk setiap komentar
+    - Nilai 0 berarti belum pernah di-report atau Supabase tidak dikonfigurasi
+    - Nilai > 0 menunjukkan komentar tersebut sudah di-report sebanyak itu
+    - Data real-time dari Supabase, selalu up-to-date
     """
     try:
         # Ambil komentar menggunakan fungsi dari comment.py
@@ -898,44 +1067,146 @@ async def ban_users(
     response_model=UserRoleResponse,
     summary="🔍 Check User Role",
     description="""
-    **Mengecek role user dengan metode yang lebih aman dan reliable**
+    **Mengecek role user dengan metode yang aman dan reliable menggunakan test comment**
     
-    ### 🔍 **Cara Kerja Improved:**
-    1. **Ownership Check** - Cek apakah user adalah owner video dengan `channels.list mine=true`
-    2. **Create Test Comment** - Jika bukan owner, buat komentar test di video tersebut
-    3. **Moderation Test** - Test kemampuan moderasi dengan `setModerationStatus heldForReview`
-    4. **Role Detection & Cleanup:**
+    ### 🔍 **Cara Kerja Enhanced (V2):**
+    1. **🏆 Ownership Check** - Cek apakah user adalah owner video dengan `channels.list mine=true`
+    2. **📝 Create Test Comment** - Jika bukan owner, buat komentar test di video tersebut
+    3. **🛡️ Moderation Test** - Test kemampuan moderasi dengan `setModerationStatus heldForReview`
+    4. **🗑️ Role Detection & Cleanup:**
        - **✅ Berhasil moderasi** → User = Moderator → Delete test comment
        - **❌ Gagal moderasi** → User = Viewer → Delete test comment sendiri
     
     ### 👥 **Role Types:**
-    - **🏆 Owner** - Pemilik channel video
-    - **🛡️ Moderator** - Dapat moderasi comment tapi bukan owner
-    - **👁️ Viewer** - Penonton biasa tanpa permission moderasi
+    - **🏆 Owner** - Pemilik channel video (full control)
+    - **🛡️ Moderator** - Dapat moderasi comment tapi bukan owner (limited control)
+    - **👁️ Viewer** - Penonton biasa tanpa permission moderasi (read-only)
     
     ### 📝 **Parameters:**
     - **video_id** (query) - ID video YouTube untuk mengecek role
     - **Authorization** (header) - Bearer token untuk YouTube API
     
-    ### ✨ **Keunggulan:**
-    - **Tidak mengganggu komentar user lain** - Menggunakan komentar test sendiri
-    - **Auto cleanup** - Komentar test otomatis dihapus/direject setelah test
-    - **Lebih reliable** - Tidak ada race condition karena menggunakan komentar baru
-    - **Safer approach** - Tidak mengubah status komentar orang lain
+    ### ✨ **Keunggulan Metode V2:**
+    - **🛡️ Tidak mengganggu komentar user lain** - Menggunakan komentar test sendiri
+    - **🧹 Auto cleanup** - Komentar test otomatis dihapus/direject setelah test
+    - **⚡ Lebih reliable** - Tidak ada race condition karena menggunakan komentar baru
+    - **🔒 Safer approach** - Tidak mengubah status komentar orang lain
+    - **📊 Detailed response** - Informasi lengkap tentang setiap step
+    - **🆔 Channel ID return** - Mengembalikan user_channel_id untuk tracking
+    
+    ### 🔄 **Test Flow:**
+    ```
+    Owner Check → [Owner? → Return Owner]
+                ↓ [Not Owner]
+    Create Test Comment → [Success? → Continue | Fail → Error]
+                        ↓ [Success]
+    Test Moderation → [Can Moderate? → Moderator | Cannot → Viewer]
+                    ↓ [Both Cases]
+    Cleanup Test Comment → [Delete/Reject → Clean Finish]
+    ```
     
     ### ⚠️ **Catatan Penting:**
-    - Memerlukan permission untuk membuat dan menghapus komentar
-    - Test comment akan otomatis dibersihkan setelah pengecekan
-    - Komentar test menggunakan prefix "[TEMP]" untuk identifikasi
+    - **📝 Comment Permission**: Memerlukan permission untuk membuat dan menghapus komentar
+    - **🧹 Auto Cleanup**: Test comment akan otomatis dibersihkan setelah pengecekan
+    - **🏷️ Test Prefix**: Komentar test menggunakan prefix "[TEMP]" untuk identifikasi
+    - **⏱️ Temporary**: Test comment hanya ada sebentar (< 5 detik)
+    - **🔄 No Side Effects**: Tidak mempengaruhi komentar atau moderasi yang sudah ada
     
     ### 🔑 **Required Scopes:**
-    - `https://www.googleapis.com/auth/youtube`
-    - `https://www.googleapis.com/auth/youtube.force-ssl`
+    - `https://www.googleapis.com/auth/youtube` (basic YouTube access)
+    - `https://www.googleapis.com/auth/youtube.force-ssl` (enhanced security)
     
     ### 💡 **Contoh Penggunaan:**
+    ```bash
+    # Check role untuk video tertentu
+    curl -X POST "http://localhost:8000/check-user-role?video_id=dQw4w9WgXcQ" \\
+         -H "Authorization: Bearer ya29.a0ARrdaM_your_token"
     ```
-    POST /check-user-role?video_id=dQw4w9WgXcQ
-    Authorization: Bearer ya29.a0ARrdaM_your_token
+    
+    ### 📊 **Response Examples:**
+    
+    #### 🏆 **Owner Response:**
+    ```json
+    {
+        "status": "success",
+        "message": "User adalah owner video",
+        "role": "owner",
+        "user_channel_id": "UCownerChannel123",
+        "details": {
+            "ownership_check": {
+                "status": "success",
+                "is_owner": true,
+                "user_channel_id": "UCownerChannel123",
+                "video_channel_id": "UCownerChannel123"
+            },
+            "test_comment": null,
+            "moderation_test": null,
+            "cleanup": null
+        }
+    }
+    ```
+    
+    #### 🛡️ **Moderator Response:**
+    ```json
+    {
+        "status": "success",
+        "message": "User adalah moderator",
+        "role": "moderator",
+        "user_channel_id": "UCmoderatorChannel456",
+        "details": {
+            "ownership_check": {
+                "status": "success",
+                "is_owner": false,
+                "user_channel_id": "UCmoderatorChannel456",
+                "video_channel_id": "UCownerChannel123"
+            },
+            "test_comment": {
+                "status": "success",
+                "comment_id": "UgxTempTest123",
+                "comment_text": "[TEMP] Testing moderation capabilities"
+            },
+            "moderation_test": {
+                "status": "success",
+                "comment_id": "UgxTempTest123",
+                "moderation_status": "heldForReview"
+            },
+            "cleanup": {
+                "status": "success",
+                "message": "Komentar UgxTempTest123 berhasil dihapus"
+            }
+        }
+    }
+    ```
+    
+    #### 👁️ **Viewer Response:**
+    ```json
+    {
+        "status": "success",
+        "message": "User adalah viewer biasa",
+        "role": "viewer",
+        "user_channel_id": "UCviewerChannel789",
+        "details": {
+            "ownership_check": {
+                "status": "success",
+                "is_owner": false,
+                "user_channel_id": "UCviewerChannel789",
+                "video_channel_id": "UCownerChannel123"
+            },
+            "test_comment": {
+                "status": "success",
+                "comment_id": "UgxTempTest456",
+                "comment_text": "[TEMP] Testing moderation capabilities"
+            },
+            "moderation_test": {
+                "status": "error",
+                "message": "Tidak memiliki permission untuk moderasi comment"
+            },
+            "cleanup": {
+                "status": "success",
+                "message": "Komentar UgxTempTest456 berhasil dihapus"
+            }
+        }
+    }
     ```
     """,
     tags=["🛡️ User Role Check"]
@@ -981,8 +1252,202 @@ async def check_user_role_endpoint(
 
 @app.post(
     "/report-comment",
+    response_model=ReportResponse,
     summary="🚩 Report YouTube Comment",
-    description="Report komentar YouTube: mark as spam + increment counter + catat channel pelapor (1x per channel)",
+    description="""
+    **Sistem report komentar YouTube yang komprehensif dengan anti-duplikasi dan tracking**
+    
+    ### 🎯 **Dual Action System:**
+    1. **🚩 Mark as Spam** - Kirim report ke YouTube via `comments.markAsSpam` API
+    2. **💾 Database Record** - Simpan/increment report count di Supabase dengan tracking pelapor
+    
+    ### 🛡️ **Anti-Duplicate Protection:**
+    - **One Report Per Channel**: Satu channel hanya bisa report satu komentar sekali
+    - **Reporter Tracking**: Menyimpan daftar channel yang sudah report per komentar
+    - **Smart Increment**: Hanya increment count jika channel belum pernah report
+    - **Duplicate Detection**: Mengembalikan info jika sudah pernah report
+    
+    ### 🗃️ **Database Schema (Supabase):**
+    **Table: `reported-comment`**
+    - `comment_id` (text, primary key) - ID komentar YouTube
+    - `reported_count` (integer) - Total jumlah report untuk komentar ini
+    - `reporter_id` (text array) - Array channel IDs yang sudah report
+    
+    ### 🔄 **Report Flow:**
+    ```
+    Input: comment_id + reporter_channel_id + access_token
+                            ↓
+    [1] Mark as Spam di YouTube → [Success/Fail recorded]
+                            ↓
+    [2] Check Existing Report → [Found? → Check Duplicate | Not Found → New Entry]
+                            ↓
+    [3a] If Duplicate → Return current count (no increment)
+    [3b] If New Reporter → Append to reporter_id array + increment count
+    [3c] If New Comment → Insert new record with count=1
+                            ↓
+    [4] Return Complete Response with both YouTube and DB results
+    ```
+    
+    ### 📊 **Response Scenarios:**
+    
+    #### ✅ **First Report (New Comment):**
+    ```json
+    {
+        "status": "success",
+        "comment_id": "UgxABC123",
+        "reporter_channel_id": "UCUser1",
+        "duplicate": false,
+        "youtube": {
+            "status": "success",
+            "message": "Komentar UgxABC123 berhasil di-mark as spam"
+        },
+        "database": {
+            "status": "success",
+            "action": "inserted",
+            "comment_id": "UgxABC123",
+            "reported_count": 1,
+            "reporter_id": ["UCUser1"],
+            "duplicate": false
+        }
+    }
+    ```
+    
+    #### 🔁 **Duplicate Report (Same Channel):**
+    ```json
+    {
+        "status": "success",
+        "comment_id": "UgxABC123",
+        "reporter_channel_id": "UCUser1",
+        "duplicate": true,
+        "youtube": {
+            "status": "success",
+            "message": "Komentar UgxABC123 berhasil di-mark as spam"
+        },
+        "database": {
+            "status": "success",
+            "action": "duplicate",
+            "comment_id": "UgxABC123",
+            "reported_count": 1,
+            "reporter_id": ["UCUser1"],
+            "duplicate": true,
+            "message": "Channel sudah pernah report komentar ini"
+        }
+    }
+    ```
+    
+    #### 📈 **Additional Report (Different Channel):**
+    ```json
+    {
+        "status": "success",
+        "comment_id": "UgxABC123",
+        "reporter_channel_id": "UCUser2",
+        "duplicate": false,
+        "youtube": {
+            "status": "success",
+            "message": "Komentar UgxABC123 berhasil di-mark as spam"
+        },
+        "database": {
+            "status": "success",
+            "action": "updated",
+            "comment_id": "UgxABC123",
+            "reported_count": 2,
+            "reporter_id": ["UCUser1", "UCUser2"],
+            "duplicate": false
+        }
+    }
+    ```
+    
+    ### ⚠️ **Error Handling:**
+    
+    #### 🔑 **Token Issues:**
+    ```json
+    {
+        "status": "error",
+        "comment_id": "UgxABC123",
+        "reporter_channel_id": "UCUser1",
+        "duplicate": false,
+        "youtube": {
+            "status": "error",
+            "message": "Access token invalid atau expired"
+        },
+        "database": {
+            "status": "success",
+            "action": "inserted",
+            "reported_count": 1,
+            "reporter_id": ["UCUser1"]
+        }
+    }
+    ```
+    
+    #### 🗃️ **Database Issues:**
+    ```json
+    {
+        "status": "error",
+        "comment_id": "UgxABC123",
+        "reporter_channel_id": "UCUser1",
+        "duplicate": false,
+        "youtube": {
+            "status": "success",
+            "message": "Komentar UgxABC123 berhasil di-mark as spam"
+        },
+        "database": {
+            "status": "error",
+            "message": "Supabase error: connection timeout"
+        }
+    }
+    ```
+    
+    ### 🔧 **Usage Examples:**
+    
+    #### 📝 **cURL Example:**
+    ```bash
+    # Report komentar pertama kali
+    curl -X POST "http://localhost:8000/report-comment?comment_id=UgxABC123&reporter_channel_id=UCUser1" \\
+         -H "Authorization: Bearer ya29.a0ARrdaM_your_token"
+    
+    # Report duplikat (channel sama)
+    curl -X POST "http://localhost:8000/report-comment?comment_id=UgxABC123&reporter_channel_id=UCUser1" \\
+         -H "Authorization: Bearer ya29.a0ARrdaM_your_token"
+    
+    # Report oleh channel berbeda
+    curl -X POST "http://localhost:8000/report-comment?comment_id=UgxABC123&reporter_channel_id=UCUser2" \\
+         -H "Authorization: Bearer ya29.a0ARrdaM_your_token"
+    ```
+    
+    #### 🐍 **Python Example:**
+    ```python
+    import requests
+    
+    url = "http://localhost:8000/report-comment"
+    headers = {"Authorization": "Bearer ya29.a0ARrdaM_your_token"}
+    params = {
+        "comment_id": "UgxABC123",
+        "reporter_channel_id": "UCUser1"
+    }
+    
+    response = requests.post(url, headers=headers, params=params)
+    result = response.json()
+    
+    if result["duplicate"]:
+        print("Channel sudah pernah report komentar ini")
+    else:
+        print(f"Report berhasil, total report: {result['database']['reported_count']}")
+    ```
+    
+    ### 🔑 **Required Parameters:**
+    - **comment_id**: ID komentar YouTube yang akan di-report
+    - **reporter_channel_id**: Channel ID pelapor (untuk tracking dan anti-duplikasi)
+    - **Authorization**: Bearer token dengan YouTube API access
+    
+    ### 🔄 **Integration dengan Scraping:**
+    Setelah report, data `reported_count` akan otomatis terupdate pada endpoint `/comment` saat scraping ulang.
+    
+    ### 🎯 **Best Practices:**
+    - **Validasi Channel**: Pastikan `reporter_channel_id` adalah channel ID yang valid
+    - **Handle Duplicates**: Check field `duplicate` untuk menentukan UI response
+    - **Error Recovery**: Handle baik YouTube API error maupun database error
+    - **Rate Limiting**: Gunakan reasonable delay antar report untuk menghindari spam
+    """,
     tags=["🚩 Reporting"],
 )
 async def report_comment_endpoint(
