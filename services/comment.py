@@ -385,18 +385,61 @@ def get_comments_comprehensive(video_id, max_workers=5, include_replies=True, ma
         print(f"❌ Gagal mengambil komentar dari {video_id}: {e}")
 
     print(f"✅ Selesai! Berhasil mengambil {len(all_comments)} komentar dari {total_comments} total")
+
+    # Enrich dengan reported_count dari Supabase
+    def enrich_report_counts(comments):
+        try:
+            if not comments:
+                return comments
+            # Lazy import supaya file ini tetap bisa jalan tanpa supabase
+            from services.supabase_client import get_supabase, SupabaseNotConfigured
+            try:
+                sb = get_supabase()
+            except SupabaseNotConfigured:
+                # Supabase tidak terkonfigurasi, set default 0
+                for c in comments:
+                    c['reported_count'] = 0
+                return comments
+            # Kumpulkan comment_id unik
+            ids = list({c.get('comment_id') for c in comments if c.get('comment_id')})
+            if not ids:
+                for c in comments:
+                    c['reported_count'] = 0
+                return comments
+            # Chunking untuk in_ query (Supabase batas panjang request)
+            CHUNK_SIZE = 100
+            mapping = {}
+            for i in range(0, len(ids), CHUNK_SIZE):
+                chunk = ids[i:i+CHUNK_SIZE]
+                try:
+                    resp = sb.table('reported-comment').select('comment_id,reported_count').in_('comment_id', chunk).execute()
+                    for row in getattr(resp, 'data', []) or []:
+                        mapping[row.get('comment_id')] = row.get('reported_count', 0)
+                except Exception as e:  # pragma: no cover
+                    print(f"⚠️ Gagal mengambil report chunk {i//CHUNK_SIZE}: {e}")
+            # Assign ke setiap comment
+            for c in comments:
+                c['reported_count'] = mapping.get(c.get('comment_id'), 0)
+            return comments
+        except Exception as e:  # pragma: no cover
+            print(f"⚠️ Enrichment reported_count gagal: {e}")
+            for c in comments:
+                c['reported_count'] = 0
+            return comments
+
+    all_comments = enrich_report_counts(all_comments)
     return all_comments
 
 def save_to_csv(comments, filename='youtube_comments.csv'):
     """Simpan ke CSV dengan field yang lebih lengkap termasuk comment_id dan scraping_timestamp"""
     keys = [
-        'comment_id',  # ID unik komentar dari YouTube
+        'comment_id',
         'comment',
         'like_count',
         'username',
         'channel_id',
         'channel_created_at',
-        'channel_default_language',  # Default language dari channel
+        'channel_default_language',
         'channel_country',
         'comment_published_at',
         'account_age_gap_days',
@@ -406,7 +449,8 @@ def save_to_csv(comments, filename='youtube_comments.csv'):
         'video_published_at',
         'comment_type',
         'parent_comment_id',
-        'scraping_timestamp'  # Waktu kapan data di-scraping
+        'scraping_timestamp',
+        'reported_count'  # kolom baru
     ]
 
     with open(filename, 'w', newline='', encoding='utf-8', buffering=8192) as output_file:

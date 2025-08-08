@@ -81,6 +81,7 @@ class CommentData(BaseModel):
     comment_type: Optional[str] = Field(default="parent", description="Tipe komentar (parent/reply)", example="parent")
     parent_comment_id: Optional[str] = Field(default="", description="ID komentar parent (jika reply)", example="")
     scraping_timestamp: Optional[str] = Field(default="", description="Timestamp saat scraping", example="2025-01-01 10:00:00")
+    reported_count: Optional[int] = Field(default=0, description="Total report untuk komentar ini dari Supabase", example=2)
 
 class CommentResponse(BaseModel):
     status: str = Field(..., description="Status response", example="success")
