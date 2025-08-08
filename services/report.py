@@ -144,3 +144,102 @@ def report_comment(comment_id: str, access_token: str, reporter_channel_id: str)
         "youtube": spam_result,
         "database": db_result
     }
+
+
+def batch_report_comments(comment_ids: List[str], access_token: str, reporter_channel_id: str) -> Dict[str, Any]:
+    """Report multiple comments sekaligus untuk satu channel pelapor.
+    
+    Args:
+        comment_ids: List ID komentar yang akan di-report
+        access_token: Bearer token YouTube API
+        reporter_channel_id: Channel ID pelapor
+    
+    Returns:
+        Dict dengan summary results dan detail per comment
+    """
+    if not comment_ids:
+        return {
+            "status": "error",
+            "message": "comment_ids tidak boleh kosong",
+            "reporter_channel_id": reporter_channel_id
+        }
+    
+    if not reporter_channel_id:
+        return {
+            "status": "error", 
+            "message": "reporter_channel_id wajib diisi",
+            "comment_ids": comment_ids
+        }
+    
+    if len(comment_ids) > 100:  # Batasi untuk menghindari timeout
+        return {
+            "status": "error",
+            "message": "Maksimal 100 comments per batch request",
+            "reporter_channel_id": reporter_channel_id
+        }
+    
+    results = {
+        "success": [],
+        "failed": [],
+        "duplicates": [],
+        "total": len(comment_ids)
+    }
+    
+    # Process setiap comment satu per satu
+    for comment_id in comment_ids:
+        try:
+            result = report_comment(comment_id, access_token, reporter_channel_id)
+            
+            if result.get("status") == "success":
+                if result.get("duplicate"):
+                    results["duplicates"].append({
+                        "comment_id": comment_id,
+                        "message": "Channel sudah pernah report komentar ini",
+                        "reported_count": result.get("database", {}).get("reported_count", 0)
+                    })
+                else:
+                    results["success"].append({
+                        "comment_id": comment_id,
+                        "message": "Report berhasil dicatat",
+                        "reported_count": result.get("database", {}).get("reported_count", 0),
+                        "action": result.get("database", {}).get("action", "unknown")
+                    })
+            else:
+                results["failed"].append({
+                    "comment_id": comment_id,
+                    "error": result.get("message", "Unknown error"),
+                    "youtube_error": result.get("youtube", {}).get("message"),
+                    "database_error": result.get("database", {}).get("message")
+                })
+                
+        except Exception as e:
+            results["failed"].append({
+                "comment_id": comment_id,
+                "error": f"Unexpected error: {str(e)}"
+            })
+    
+    # Summary statistik
+    success_count = len(results["success"])
+    duplicate_count = len(results["duplicates"])
+    failed_count = len(results["failed"])
+    success_rate = ((success_count + duplicate_count) / results["total"]) * 100 if results["total"] > 0 else 0
+    
+    overall_status = "completed"
+    if failed_count == results["total"]:
+        overall_status = "failed"
+    elif success_count + duplicate_count == results["total"]:
+        overall_status = "success"
+    
+    return {
+        "status": overall_status,
+        "message": f"Batch report selesai: {success_count} sukses, {duplicate_count} duplikat, {failed_count} gagal",
+        "reporter_channel_id": reporter_channel_id,
+        "summary": {
+            "total_processed": results["total"],
+            "successful": success_count,
+            "duplicates": duplicate_count,
+            "failed": failed_count,
+            "success_rate": round(success_rate, 2)
+        },
+        "results": results
+    }

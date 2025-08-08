@@ -4,7 +4,7 @@ from typing import List, Optional
 from services.preprocess import preprocess_comment
 from services.comment import get_comments_comprehensive  # Import fungsi dari comment.py
 from services.moderation import delete_single_comment, delete_multiple_comments, ban_single_comment_author, ban_multiple_comment_authors, check_user_role
-from services.report import report_comment as report_comment_workflow
+from services.report import report_comment as report_comment_workflow, batch_report_comments
 from fastapi.responses import JSONResponse
 
 # Pydantic models untuk request body dengan contoh dan validasi
@@ -228,6 +228,57 @@ class ReportResponse(BaseModel):
         "reporter_id": ["UCabc123"],
         "duplicate": False
     })
+
+class BatchReportRequest(BaseModel):
+    comment_ids: List[str] = Field(
+        ..., 
+        description="List ID komentar YouTube yang akan di-report", 
+        example=["UgxKREZmQ3l6a0FBaVF4ODF4eHh4", "UgwHQsJJk2N5AApqeJl4AaABAg", "UgxgAGqSP4xxVDRGttV4AaABAg"],
+        min_items=1,
+        max_items=100
+    )
+    reporter_channel_id: str = Field(..., description="Channel ID pelapor (sama untuk semua komentar)", example="UCabc123")
+
+class BatchReportSummary(BaseModel):
+    total_processed: int = Field(..., description="Total komentar yang diproses", example=3)
+    successful: int = Field(..., description="Jumlah report berhasil", example=2)
+    duplicates: int = Field(..., description="Jumlah duplikat (sudah pernah report)", example=1)
+    failed: int = Field(..., description="Jumlah gagal", example=0)
+    success_rate: float = Field(..., description="Persentase keberhasilan (%)", example=100.0)
+
+class BatchReportResponse(BaseModel):
+    status: str = Field(..., description="Status overall batch report", example="completed")
+    message: str = Field(..., description="Summary message", example="Batch report selesai: 2 sukses, 1 duplikat, 0 gagal")
+    reporter_channel_id: str = Field(..., description="Channel ID pelapor", example="UCabc123")
+    summary: BatchReportSummary = Field(..., description="Ringkasan batch report")
+    results: dict = Field(
+        ..., 
+        description="Detail hasil per comment",
+        example={
+            "success": [
+                {
+                    "comment_id": "UgxKREZmQ3l6a0FBaVF4ODF4eHh4",
+                    "message": "Report berhasil dicatat",
+                    "reported_count": 1,
+                    "action": "inserted"
+                },
+                {
+                    "comment_id": "UgwHQsJJk2N5AApqeJl4AaABAg",
+                    "message": "Report berhasil dicatat",
+                    "reported_count": 2,
+                    "action": "updated"
+                }
+            ],
+            "duplicates": [
+                {
+                    "comment_id": "UgxgAGqSP4xxVDRGttV4AaABAg",
+                    "message": "Channel sudah pernah report komentar ini",
+                    "reported_count": 5
+                }
+            ],
+            "failed": []
+        }
+    )
 
 app = FastAPI(
     title="🛡️ Antijudol API - YouTube Comment Moderation",
@@ -1088,7 +1139,7 @@ async def ban_users(
     
     ### ✨ **Keunggulan Metode V2:**
     - **🛡️ Tidak mengganggu komentar user lain** - Menggunakan komentar test sendiri
-    - **🧹 Auto cleanup** - Komentar test otomatis dihapus/direject setelah test
+    - **🧹 Auto cleanup** - Komentar test otomatis dihapus setelah pengecekan
     - **⚡ Lebih reliable** - Tidak ada race condition karena menggunakan komentar baru
     - **🔒 Safer approach** - Tidak mengubah status komentar orang lain
     - **📊 Detailed response** - Informasi lengkap tentang setiap step
@@ -1251,210 +1302,240 @@ async def check_user_role_endpoint(
         )
 
 @app.post(
-    "/report-comment",
-    response_model=ReportResponse,
-    summary="🚩 Report YouTube Comment",
+    "/report-comments",
+    response_model=BatchReportResponse,
+    summary="🚩 Batch Report YouTube Comments",
     description="""
-    **Sistem report komentar YouTube yang komprehensif dengan anti-duplikasi dan tracking**
+    **Sistem batch report untuk multiple komentar YouTube sekaligus dengan anti-duplikasi**
     
-    ### 🎯 **Dual Action System:**
-    1. **🚩 Mark as Spam** - Kirim report ke YouTube via `comments.markAsSpam` API
-    2. **💾 Database Record** - Simpan/increment report count di Supabase dengan tracking pelapor
+    ### 🎯 **Batch Processing System:**
+    - **🚩 Mass Report** - Report banyak komentar sekaligus dengan satu channel pelapor
+    - **📊 Batch Analytics** - Summary statistik sukses/duplikat/gagal per batch
+    - **⚡ Efficient Processing** - Process multiple comments dalam satu request
+    - **�️ Anti-Duplicate** - Tetap cek duplikasi per comment per channel
     
-    ### 🛡️ **Anti-Duplicate Protection:**
-    - **One Report Per Channel**: Satu channel hanya bisa report satu komentar sekali
-    - **Reporter Tracking**: Menyimpan daftar channel yang sudah report per komentar
-    - **Smart Increment**: Hanya increment count jika channel belum pernah report
-    - **Duplicate Detection**: Mengembalikan info jika sudah pernah report
-    
-    ### 🗃️ **Database Schema (Supabase):**
-    **Table: `reported-comment`**
-    - `comment_id` (text, primary key) - ID komentar YouTube
-    - `reported_count` (integer) - Total jumlah report untuk komentar ini
-    - `reporter_id` (text array) - Array channel IDs yang sudah report
-    
-    ### 🔄 **Report Flow:**
-    ```
-    Input: comment_id + reporter_channel_id + access_token
-                            ↓
-    [1] Mark as Spam di YouTube → [Success/Fail recorded]
-                            ↓
-    [2] Check Existing Report → [Found? → Check Duplicate | Not Found → New Entry]
-                            ↓
-    [3a] If Duplicate → Return current count (no increment)
-    [3b] If New Reporter → Append to reporter_id array + increment count
-    [3c] If New Comment → Insert new record with count=1
-                            ↓
-    [4] Return Complete Response with both YouTube and DB results
-    ```
-    
-    ### 📊 **Response Scenarios:**
-    
-    #### ✅ **First Report (New Comment):**
+    ### � **Request Body:**
     ```json
     {
-        "status": "success",
-        "comment_id": "UgxABC123",
-        "reporter_channel_id": "UCUser1",
-        "duplicate": false,
-        "youtube": {
-            "status": "success",
-            "message": "Komentar UgxABC123 berhasil di-mark as spam"
-        },
-        "database": {
-            "status": "success",
-            "action": "inserted",
-            "comment_id": "UgxABC123",
-            "reported_count": 1,
-            "reporter_id": ["UCUser1"],
-            "duplicate": false
+        "comment_ids": [
+            "UgxKREZmQ3l6a0FBaVF4ODF4eHh4",
+            "UgwHQsJJk2N5AApqeJl4AaABAg",
+            "UgxgAGqSP4xxVDRGttV4AaABAg"
+        ],
+        "reporter_channel_id": "UCabc123"
+    }
+    ```
+    
+    ### 📊 **Response Categories:**
+    
+    #### ✅ **Success** - Report baru berhasil dicatat:
+    ```json
+    {
+        "comment_id": "UgxKREZmQ3l6a0FBaVF4ODF4eHh4",
+        "message": "Report berhasil dicatat",
+        "reported_count": 1,
+        "action": "inserted"
+    }
+    ```
+    
+    #### 🔁 **Duplicates** - Channel sudah pernah report:
+    ```json
+    {
+        "comment_id": "UgxgAGqSP4xxVDRGttV4AaABAg",
+        "message": "Channel sudah pernah report komentar ini",
+        "reported_count": 5
+    }
+    ```
+    
+    #### ❌ **Failed** - Error processing:
+    ```json
+    {
+        "comment_id": "UgwInvalidComment",
+        "error": "Komentar tidak ditemukan",
+        "youtube_error": "Comment not found",
+        "database_error": null
+    }
+    ```
+    
+    ### 📈 **Batch Summary:**
+    ```json
+    {
+        "status": "completed",
+        "message": "Batch report selesai: 2 sukses, 1 duplikat, 0 gagal",
+        "reporter_channel_id": "UCabc123",
+        "summary": {
+            "total_processed": 3,
+            "successful": 2,
+            "duplicates": 1,
+            "failed": 0,
+            "success_rate": 100.0
         }
     }
     ```
     
-    #### 🔁 **Duplicate Report (Same Channel):**
-    ```json
-    {
-        "status": "success",
-        "comment_id": "UgxABC123",
-        "reporter_channel_id": "UCUser1",
-        "duplicate": true,
-        "youtube": {
-            "status": "success",
-            "message": "Komentar UgxABC123 berhasil di-mark as spam"
-        },
-        "database": {
-            "status": "success",
-            "action": "duplicate",
-            "comment_id": "UgxABC123",
-            "reported_count": 1,
-            "reporter_id": ["UCUser1"],
-            "duplicate": true,
-            "message": "Channel sudah pernah report komentar ini"
-        }
-    }
+    ### 🔄 **Workflow per Comment:**
+    ```
+    For each comment_id in batch:
+    1. Mark as Spam di YouTube API
+    2. Check existing report in Supabase
+    3. If duplicate → Skip increment, add to duplicates
+    4. If new → Insert/update report count
+    5. Categorize result (success/duplicate/failed)
     ```
     
-    #### 📈 **Additional Report (Different Channel):**
-    ```json
-    {
-        "status": "success",
-        "comment_id": "UgxABC123",
-        "reporter_channel_id": "UCUser2",
-        "duplicate": false,
-        "youtube": {
-            "status": "success",
-            "message": "Komentar UgxABC123 berhasil di-mark as spam"
-        },
-        "database": {
-            "status": "success",
-            "action": "updated",
-            "comment_id": "UgxABC123",
-            "reported_count": 2,
-            "reporter_id": ["UCUser1", "UCUser2"],
-            "duplicate": false
-        }
-    }
-    ```
-    
-    ### ⚠️ **Error Handling:**
-    
-    #### 🔑 **Token Issues:**
-    ```json
-    {
-        "status": "error",
-        "comment_id": "UgxABC123",
-        "reporter_channel_id": "UCUser1",
-        "duplicate": false,
-        "youtube": {
-            "status": "error",
-            "message": "Access token invalid atau expired"
-        },
-        "database": {
-            "status": "success",
-            "action": "inserted",
-            "reported_count": 1,
-            "reporter_id": ["UCUser1"]
-        }
-    }
-    ```
-    
-    #### 🗃️ **Database Issues:**
-    ```json
-    {
-        "status": "error",
-        "comment_id": "UgxABC123",
-        "reporter_channel_id": "UCUser1",
-        "duplicate": false,
-        "youtube": {
-            "status": "success",
-            "message": "Komentar UgxABC123 berhasil di-mark as spam"
-        },
-        "database": {
-            "status": "error",
-            "message": "Supabase error: connection timeout"
-        }
-    }
-    ```
+    ### ⚡ **Performance:**
+    - **Max 100 comments** per batch request
+    - **Sequential processing** untuk stability
+    - **Per-comment error handling** - satu gagal tidak menggagalkan batch
+    - **Detailed reporting** per comment dan summary
     
     ### 🔧 **Usage Examples:**
     
-    #### 📝 **cURL Example:**
+    #### � **cURL Example:**
     ```bash
-    # Report komentar pertama kali
-    curl -X POST "http://localhost:8000/report-comment?comment_id=UgxABC123&reporter_channel_id=UCUser1" \\
-         -H "Authorization: Bearer ya29.a0ARrdaM_your_token"
-    
-    # Report duplikat (channel sama)
-    curl -X POST "http://localhost:8000/report-comment?comment_id=UgxABC123&reporter_channel_id=UCUser1" \\
-         -H "Authorization: Bearer ya29.a0ARrdaM_your_token"
-    
-    # Report oleh channel berbeda
-    curl -X POST "http://localhost:8000/report-comment?comment_id=UgxABC123&reporter_channel_id=UCUser2" \\
-         -H "Authorization: Bearer ya29.a0ARrdaM_your_token"
+    curl -X POST "http://localhost:8000/report-comments" \\
+         -H "Content-Type: application/json" \\
+         -H "Authorization: Bearer ya29.a0ARrdaM_your_token" \\
+         -d '{
+           "comment_ids": [
+             "UgxKREZmQ3l6a0FBaVF4ODF4eHh4",
+             "UgwHQsJJk2N5AApqeJl4AaABAg"
+           ],
+           "reporter_channel_id": "UCabc123"
+         }'
     ```
     
-    #### 🐍 **Python Example:**
+    #### � **Python Example:**
     ```python
     import requests
     
-    url = "http://localhost:8000/report-comment"
-    headers = {"Authorization": "Bearer ya29.a0ARrdaM_your_token"}
-    params = {
-        "comment_id": "UgxABC123",
-        "reporter_channel_id": "UCUser1"
+    url = "http://localhost:8000/report-comments"
+    headers = {
+        "Content-Type": "application/json",
+        "Authorization": "Bearer ya29.a0ARrdaM_your_token"
+    }
+    data = {
+        "comment_ids": [
+            "UgxKREZmQ3l6a0FBaVF4ODF4eHh4",
+            "UgwHQsJJk2N5AApqeJl4AaABAg",
+            "UgxgAGqSP4xxVDRGttV4AaABAg"
+        ],
+        "reporter_channel_id": "UCabc123"
     }
     
-    response = requests.post(url, headers=headers, params=params)
+    response = requests.post(url, headers=headers, json=data)
     result = response.json()
     
-    if result["duplicate"]:
-        print("Channel sudah pernah report komentar ini")
-    else:
-        print(f"Report berhasil, total report: {result['database']['reported_count']}")
+    print(f"Total processed: {result['summary']['total_processed']}")
+    print(f"Success: {result['summary']['successful']}")
+    print(f"Duplicates: {result['summary']['duplicates']}")
+    print(f"Failed: {result['summary']['failed']}")
     ```
     
-    ### 🔑 **Required Parameters:**
-    - **comment_id**: ID komentar YouTube yang akan di-report
-    - **reporter_channel_id**: Channel ID pelapor (untuk tracking dan anti-duplikasi)
+    #### 🌐 **JavaScript/Frontend Example:**
+    ```javascript
+    const reportComments = async (commentIds, reporterChannelId, accessToken) => {
+        const response = await fetch('http://localhost:8000/report-comments', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${accessToken}`
+            },
+            body: JSON.stringify({
+                comment_ids: commentIds,
+                reporter_channel_id: reporterChannelId
+            })
+        });
+        
+        const result = await response.json();
+        return result;
+    };
+    
+    // Usage
+    const commentIds = ["UgxKREZmQ3l6a0FBaVF4ODF4eHh4", "UgwHQsJJk2N5AApqeJl4AaABAg"];
+    const result = await reportComments(commentIds, "UCabc123", "ya29.a0ARrdaM_token");
+    ```
+    
+    ### 🎯 **Frontend Integration:**
+    - **Batch Selection**: User dapat select multiple comments di UI
+    - **Progress Indicator**: Show progress saat batch processing
+    - **Result Categorization**: Tampilkan hasil per kategori (sukses/duplikat/gagal)
+    - **Error Handling**: Handle individual comment errors gracefully
+    
+    ### 🔑 **Required:**
     - **Authorization**: Bearer token dengan YouTube API access
+    - **Valid comment_ids**: Array ID komentar YouTube yang masih exist
+    - **reporter_channel_id**: Channel ID pelapor yang valid
+    
+    ### ⚠️ **Limitations:**
+    - **Max 100 comments** per batch untuk menghindari timeout
+    - **Sequential processing** - tidak parallel untuk stability
+    - **Rate limiting** dari YouTube API masih berlaku
     
     ### 🔄 **Integration dengan Scraping:**
-    Setelah report, data `reported_count` akan otomatis terupdate pada endpoint `/comment` saat scraping ulang.
-    
-    ### 🎯 **Best Practices:**
-    - **Validasi Channel**: Pastikan `reporter_channel_id` adalah channel ID yang valid
-    - **Handle Duplicates**: Check field `duplicate` untuk menentukan UI response
-    - **Error Recovery**: Handle baik YouTube API error maupun database error
-    - **Rate Limiting**: Gunakan reasonable delay antar report untuk menghindari spam
+    Setelah batch report, data `reported_count` akan otomatis terupdate pada endpoint `/comment` saat scraping ulang.
     """,
     tags=["🚩 Reporting"],
 )
-async def report_comment_endpoint(
-    comment_id: str = Query(..., description="ID komentar YouTube yang akan di-report"),
-    reporter_channel_id: str = Query(..., description="Channel ID YouTube pelapor (harus unik per komentar)"),
+async def batch_report_comments_endpoint(
+    request: BatchReportRequest,
     authorization: str = Header(None, description="Bearer token OAuth 2.0 YouTube API")
 ):
+    """
+    **Batch report multiple comments sekaligus dengan satu channel pelapor**
+    
+    Endpoint ini memungkinkan frontend untuk report banyak komentar sekaligus dengan:
+    - Anti-duplikasi per comment per channel
+    - Detailed response per comment dan batch summary
+    - Error handling per comment (satu gagal tidak menggagalkan batch)
+    - YouTube API integration untuk mark as spam
+    - Supabase integration untuk tracking report count
+    """
+    if not authorization or not authorization.startswith("Bearer "):
+        return JSONResponse(status_code=401, content={"status": "error", "message": "Bearer token diperlukan"})
+    
+    access_token = authorization.replace("Bearer ", "")
+    
+    result = batch_report_comments(
+        comment_ids=request.comment_ids,
+        access_token=access_token, 
+        reporter_channel_id=request.reporter_channel_id
+    )
+    
+    return result
+
+@app.post(
+    "/report-comment",
+    response_model=ReportResponse,
+    summary="🚩 Report Single YouTube Comment",
+    description="""
+    **Report single komentar YouTube dengan query parameters (untuk backward compatibility)**
+    
+    ### 🔄 **Alternatif Endpoint:**
+    - **Single Report**: `/report-comment` - Report satu komentar dengan query params
+    - **Batch Report**: `/report-comments` - Report multiple komentar dengan request body
+    
+    ### 📝 **Query Parameters:**
+    - `comment_id`: ID komentar YouTube yang akan di-report
+    - `reporter_channel_id`: Channel ID pelapor
+    
+    ### 🔧 **Usage Example:**
+    ```bash
+    curl -X POST "http://localhost:8000/report-comment?comment_id=UgxABC123&reporter_channel_id=UCUser1" \\
+         -H "Authorization: Bearer ya29.a0ARrdaM_your_token"
+    ```
+    
+    ### 💡 **Recommendation:**
+    Untuk report multiple comments, gunakan `/report-comments` dengan request body untuk efisiensi yang lebih baik.
+    """,
+    tags=["🚩 Reporting"],
+)
+async def report_single_comment_endpoint(
+    comment_id: str = Query(..., description="ID komentar YouTube yang akan di-report"),
+    reporter_channel_id: str = Query(..., description="Channel ID YouTube pelapor"),
+    authorization: str = Header(None, description="Bearer token OAuth 2.0 YouTube API")
+):
+    """Report single comment dengan query parameters untuk backward compatibility"""
     if not authorization or not authorization.startswith("Bearer "):
         return JSONResponse(status_code=401, content={"status": "error", "message": "Bearer token diperlukan"})
     access_token = authorization.replace("Bearer ", "")
