@@ -6,6 +6,9 @@ from services.comment import get_comments_comprehensive  # Import fungsi dari co
 from services.moderation import delete_single_comment, delete_multiple_comments, ban_single_comment_author, ban_multiple_comment_authors, check_user_role
 from services.report import report_comment as report_comment_workflow, batch_report_comments
 from fastapi.responses import JSONResponse
+from fastapi.middleware.cors import CORSMiddleware
+from dotenv import load_dotenv
+import os
 
 # Pydantic models untuk request body dengan contoh dan validasi
 class PredictRequest(BaseModel):
@@ -404,6 +407,18 @@ app = FastAPI(
         "name": "MIT License",
         "url": "https://opensource.org/licenses/MIT"
     },
+)
+
+# Load .env and configure CORS origins from env (default to http://localhost:3000)
+load_dotenv()
+ALLOWED_ORIGINS = os.getenv("FRONTEND_ORIGINS")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=ALLOWED_ORIGINS,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
 )
 
 @app.get("/health", tags=["✅ Health Check"])
