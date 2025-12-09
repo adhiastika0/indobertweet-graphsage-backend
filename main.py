@@ -409,7 +409,7 @@ app = FastAPI(
     },
 )
 
-# Load .env and configure CORS origins from env (default to http://localhost:3000)
+# Load .env and configure CORS origins from env
 load_dotenv()
 ALLOWED_ORIGINS = os.getenv("FRONTEND_ORIGINS")
 
@@ -420,6 +420,9 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+print("ALLOWED_ORIGINS =", ALLOWED_ORIGINS, type(ALLOWED_ORIGINS))
+
 
 @app.get("/health", tags=["✅ Health Check"])
 async def health_check():
